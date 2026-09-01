@@ -2,6 +2,11 @@ name: Build Android APK
 
 "on":
   workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "URL pública del backend FoodPlease"
+        required: true
+        type: string
   push:
     branches:
       - main
@@ -41,8 +46,15 @@ jobs:
       - name: Run tests
         run: flutter test
 
-      - name: Build release APK
+      - name: Build release APK for push
+        if: github.event_name == 'push'
         run: flutter build apk --release
+
+      - name: Build release APK with backend URL
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          flutter build apk --release \
+            --dart-define=API_BASE_URL="${{ inputs.api_base_url }}"
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
