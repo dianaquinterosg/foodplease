@@ -1,39 +1,77 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
 import '../models/product.dart';
 import '../models/restaurant.dart';
+import '../services/api_service.dart';
+import '../services/session_controller.dart';
+import '../utils/formatters.dart';
 import 'order_tracking_screen.dart';
 
-class OrderSummaryScreen extends StatelessWidget {
+class OrderSummaryScreen extends StatefulWidget {
   const OrderSummaryScreen({
     super.key,
     required this.restaurant,
     required this.selection,
+    required this.session,
   });
 
   final Restaurant restaurant;
   final Map<Product, int> selection;
+  final SessionController session;
 
-  int get subtotal => selection.entries.fold(
+  @override
+  State<OrderSummaryScreen> createState() => _OrderSummaryScreenState();
+}
+
+class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
+  bool _isSubmitting = false;
+  String? _errorMessage;
+
+  int get subtotal => widget.selection.entries.fold(
     0,
     (sum, entry) => sum + entry.key.price * entry.value,
   );
 
-  Future<void> _confirmOrder(BuildContext context) async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Pedido confirmado correctamente')),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    if (!context.mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(builder: (_) => const OrderTrackingScreen()),
-    );
+  Future<void> _confirmOrder() async {
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+    try {
+      final order = await widget.session.apiService.createOrder(
+        token: widget.session.token,
+        restaurantId: widget.restaurant.id,
+        deliveryAddress: 'Av. Principal 1234',
+        items: {
+          for (final entry in widget.selection.entries)
+            entry.key.id: entry.value,
+        },
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Pedido creado correctamente')),
+      );
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => OrderTrackingScreen(order: order),
+        ),
+      );
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _errorMessage = error.message);
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _errorMessage = 'No fue posible conectar con FoodPlease.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final total = subtotal + restaurant.deliveryFee;
+    final total = subtotal + widget.restaurant.deliveryFee;
     return Scaffold(
       appBar: AppBar(title: const Text('Tu pedido')),
       body: SingleChildScrollView(
@@ -65,7 +103,7 @@ class OrderSummaryScreen extends StatelessWidget {
                         const SizedBox(width: 13),
                         Expanded(
                           child: Text(
-                            restaurant.name,
+                            widget.restaurant.name,
                             style: Theme.of(context).textTheme.titleLarge
                                 ?.copyWith(fontWeight: FontWeight.w900),
                           ),
@@ -76,7 +114,7 @@ class OrderSummaryScreen extends StatelessWidget {
                       padding: EdgeInsets.symmetric(vertical: 16),
                       child: Divider(height: 1),
                     ),
-                    for (final entry in selection.entries)
+                    for (final entry in widget.selection.entries)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 13),
                         child: Row(
@@ -114,14 +152,47 @@ class OrderSummaryScreen extends StatelessWidget {
                     const SizedBox(height: 9),
                     _PriceRow(
                       label: 'Costo de despacho',
-                      amount: restaurant.deliveryFee,
+                      amount: widget.restaurant.deliveryFee,
                     ),
                     const Divider(height: 26),
-                    _PriceRow(label: 'TOTAL', amount: total, emphasized: true),
+                    _PriceRow(
+                      label: 'TOTAL ESTIMADO',
+                      amount: total,
+                      emphasized: true,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'El total definitivo será calculado por FoodPlease.',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontSize: 11,
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 16),
+              Container(
+                key: const Key('create-order-error'),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.error_outline_rounded,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(_errorMessage!)),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             Text(
               'Dirección de entrega',
@@ -156,8 +227,17 @@ class OrderSummaryScreen extends StatelessWidget {
           color: Colors.white,
           child: FilledButton(
             key: const Key('confirm-order-button'),
-            onPressed: () => _confirmOrder(context),
-            child: Text('Confirmar pedido · ${formatPrice(total)}'),
+            onPressed: _isSubmitting ? null : _confirmOrder,
+            child: _isSubmitting
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: Colors.white,
+                    ),
+                  )
+                : Text('Confirmar pedido · ${formatPrice(total)}'),
           ),
         ),
       ),
@@ -184,9 +264,16 @@ class _PriceRow extends StatelessWidget {
       color: emphasized ? Theme.of(context).colorScheme.primary : null,
     );
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: style),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          ),
+        ),
+        const SizedBox(width: 12),
         Text(formatPrice(amount), style: style),
       ],
     );

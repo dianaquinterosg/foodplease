@@ -1,24 +1,54 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
+import '../models/order.dart';
 import '../widgets/order_timeline.dart';
 
 class OrderTrackingScreen extends StatelessWidget {
-  const OrderTrackingScreen({super.key});
+  const OrderTrackingScreen({super.key, required this.order});
+
+  final FoodOrder order;
+
+  List<TimelineStep> get _steps {
+    const statuses = [
+      'confirmed',
+      'preparing',
+      'ready',
+      'on_the_way',
+      'delivered',
+    ];
+    final currentIndex = statuses.indexOf(order.status);
+    final safeIndex = currentIndex < 0 ? 0 : currentIndex;
+    return List.generate(statuses.length, (index) {
+      final status = statuses[index];
+      final timelineStatus = order.isDelivered || index < safeIndex
+          ? TimelineStatus.completed
+          : index == safeIndex
+          ? TimelineStatus.active
+          : TimelineStatus.pending;
+      return TimelineStep(orderStatusLabel(status), timelineStatus);
+    });
+  }
+
+  String get _headline => switch (order.status) {
+    'preparing' => 'Estamos preparando tu pedido',
+    'ready' => 'Tu pedido está listo para despacho',
+    'on_the_way' => 'Tu pedido está en camino',
+    'delivered' => 'Tu pedido fue entregado',
+    _ => 'Tu pedido fue confirmado',
+  };
+
+  String get _statusMessage {
+    if (order.status == 'on_the_way' && order.courierName.isNotEmpty) {
+      return '${order.courierName} está llevando tu pedido';
+    }
+    return orderStatusLabel(order.status);
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    const steps = [
-      TimelineStep('Pedido confirmado', TimelineStatus.completed),
-      TimelineStep('En preparación', TimelineStatus.completed),
-      TimelineStep('Listo para despacho', TimelineStatus.completed),
-      TimelineStep('En camino', TimelineStatus.active),
-      TimelineStep('Entregado', TimelineStatus.pending),
-    ];
-
     return Scaffold(
-      appBar: AppBar(title: const Text('Pedido #FP1024')),
+      appBar: AppBar(title: Text('Pedido #${order.displayId}')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
         child: Column(
@@ -43,7 +73,7 @@ class OrderTrackingScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 17),
                   Text(
-                    'Tu pedido está en camino',
+                    _headline,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       color: Colors.white,
                       fontWeight: FontWeight.w900,
@@ -51,7 +81,7 @@ class OrderTrackingScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    '${activeOrder.courierName} está llevando tu pedido',
+                    _statusMessage,
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.9),
                       fontWeight: FontWeight.w500,
@@ -61,7 +91,7 @@ class OrderTrackingScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 20),
-            const _SimulatedMap(),
+            _SimulatedMap(courierName: order.courierName),
             const SizedBox(height: 20),
             Card(
               child: Padding(
@@ -90,7 +120,9 @@ class OrderTrackingScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          activeOrder.estimatedDelivery,
+                          order.estimatedDelivery.isEmpty
+                              ? 'Por confirmar'
+                              : order.estimatedDelivery,
                           style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.w900),
                         ),
@@ -107,10 +139,10 @@ class OrderTrackingScreen extends StatelessWidget {
                   ?.copyWith(fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 18),
-            const Card(
+            Card(
               child: Padding(
-                padding: EdgeInsets.all(20),
-                child: OrderTimeline(steps: steps),
+                padding: const EdgeInsets.all(20),
+                child: OrderTimeline(steps: _steps),
               ),
             ),
           ],
@@ -121,7 +153,9 @@ class OrderTrackingScreen extends StatelessWidget {
 }
 
 class _SimulatedMap extends StatelessWidget {
-  const _SimulatedMap();
+  const _SimulatedMap({required this.courierName});
+
+  final String courierName;
 
   @override
   Widget build(BuildContext context) {
@@ -144,14 +178,14 @@ class _SimulatedMap extends StatelessWidget {
               label: 'Restaurante',
             ),
           ),
-          const Positioned(
+          Positioned(
             left: 0,
             right: 0,
             top: 75,
             child: Center(
               child: _MapPin(
                 icon: Icons.delivery_dining_rounded,
-                label: 'Carlos',
+                label: courierName.isEmpty ? 'Repartidor' : courierName,
                 emphasized: true,
               ),
             ),

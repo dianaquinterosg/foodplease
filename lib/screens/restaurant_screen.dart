@@ -1,30 +1,76 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
 import '../models/product.dart';
 import '../models/restaurant.dart';
+import '../services/api_service.dart';
+import '../services/session_controller.dart';
+import '../utils/formatters.dart';
+import '../widgets/async_state_views.dart';
 import '../widgets/product_card.dart';
 import 'order_summary_screen.dart';
 
 class RestaurantScreen extends StatefulWidget {
-  const RestaurantScreen({super.key, required this.restaurant});
+  const RestaurantScreen({
+    super.key,
+    required this.restaurant,
+    required this.session,
+  });
 
   final Restaurant restaurant;
+  final SessionController session;
 
   @override
   State<RestaurantScreen> createState() => _RestaurantScreenState();
 }
 
 class _RestaurantScreenState extends State<RestaurantScreen> {
-  final Map<String, int> _quantities = {};
+  final Map<int, int> _quantities = {};
+  bool _isLoading = true;
+  String? _errorMessage;
+  List<Product> _products = const [];
 
   int get _itemCount => _quantities.values.fold(0, (sum, value) => sum + value);
 
   int get _subtotal {
-    return widget.restaurant.products.fold(
+    return _products.fold(
       0,
       (sum, product) => sum + product.price * (_quantities[product.id] ?? 0),
     );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProducts();
+  }
+
+  Future<void> _loadProducts() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final products = await widget.session.apiService.getProducts(
+        token: widget.session.token,
+        restaurantId: widget.restaurant.id,
+      );
+      if (mounted) {
+        setState(() {
+          _products = products;
+          _quantities.clear();
+        });
+      }
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _errorMessage = error.message);
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _errorMessage = 'No fue posible conectar con FoodPlease.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   void _addProduct(Product product) {
@@ -35,17 +81,16 @@ class _RestaurantScreenState extends State<RestaurantScreen> {
 
   void _openSummary() {
     final selection = <Product, int>{};
-    for (final product in widget.restaurant.products) {
+    for (final product in _products) {
       final quantity = _quantities[product.id] ?? 0;
-      if (quantity > 0) {
-        selection[product] = quantity;
-      }
+      if (quantity > 0) selection[product] = quantity;
     }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => OrderSummaryScreen(
           restaurant: widget.restaurant,
           selection: selection,
+          session: widget.session,
         ),
       ),
     );
@@ -54,9 +99,7 @@ class _RestaurantScreenState extends State<RestaurantScreen> {
   @override
   Widget build(BuildContext context) {
     final restaurant = widget.restaurant;
-    final sections = restaurant.products
-        .map((product) => product.section)
-        .toSet();
+    final sections = _products.map((product) => product.section).toSet();
 
     return Scaffold(
       appBar: AppBar(title: Text(restaurant.name)),
@@ -68,25 +111,48 @@ class _RestaurantScreenState extends State<RestaurantScreen> {
               children: [
                 _RestaurantHeader(restaurant: restaurant),
                 const SizedBox(height: 24),
-                for (final section in sections) ...[
-                  Text(
-                    section,
-                    style: Theme.of(context).textTheme.titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w900),
-                  ),
-                  const SizedBox(height: 12),
-                  for (final product in restaurant.products.where(
-                    (product) => product.section == section,
-                  )) ...[
-                    ProductCard(
-                      product: product,
-                      quantity: _quantities[product.id] ?? 0,
-                      onAdd: () => _addProduct(product),
+                if (_isLoading)
+                  const SizedBox(
+                    height: 360,
+                    child: LoadingView(message: 'Cargando menú...'),
+                  )
+                else if (_errorMessage != null)
+                  SizedBox(
+                    height: 360,
+                    child: ApiErrorView(
+                      message: _errorMessage!,
+                      onRetry: _loadProducts,
+                    ),
+                  )
+                else if (_products.isEmpty)
+                  const SizedBox(
+                    height: 320,
+                    child: EmptyStateView(
+                      icon: Icons.no_food_outlined,
+                      title: 'Menú no disponible',
+                      message: 'Este restaurante aún no tiene productos.',
+                    ),
+                  )
+                else
+                  for (final section in sections) ...[
+                    Text(
+                      section,
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 12),
+                    for (final product in _products.where(
+                      (product) => product.section == section,
+                    )) ...[
+                      ProductCard(
+                        product: product,
+                        quantity: _quantities[product.id] ?? 0,
+                        onAdd: () => _addProduct(product),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    const SizedBox(height: 10),
                   ],
-                  const SizedBox(height: 10),
-                ],
               ],
             ),
           ),
@@ -193,7 +259,9 @@ class _RestaurantHeader extends StatelessWidget {
                 children: [
                   _HeaderInfo(
                     icon: Icons.star_rounded,
-                    text: '${restaurant.rating}',
+                    text: restaurant.rating == 0
+                        ? 'Sin rating'
+                        : restaurant.rating.toStringAsFixed(1),
                   ),
                   _HeaderInfo(
                     icon: Icons.schedule_rounded,

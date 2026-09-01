@@ -1,73 +1,105 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
+import '../models/order.dart';
+import '../services/api_service.dart';
+import '../services/session_controller.dart';
 import '../widgets/order_timeline.dart';
 
-enum _DeliveryState { pickedUp, onWay, delivered }
-
 class CourierOrderScreen extends StatefulWidget {
-  const CourierOrderScreen({super.key});
+  const CourierOrderScreen({
+    super.key,
+    required this.session,
+    required this.initialOrder,
+  });
+
+  final SessionController session;
+  final FoodOrder initialOrder;
 
   @override
   State<CourierOrderScreen> createState() => _CourierOrderScreenState();
 }
 
 class _CourierOrderScreenState extends State<CourierOrderScreen> {
-  _DeliveryState _state = _DeliveryState.pickedUp;
+  late FoodOrder _order;
+  bool _isUpdating = false;
+  String? _errorMessage;
 
-  String get _statusText => switch (_state) {
-    _DeliveryState.pickedUp => 'Pedido retirado',
-    _DeliveryState.onWay => 'En camino',
-    _DeliveryState.delivered => 'Entregado',
+  @override
+  void initState() {
+    super.initState();
+    _order = widget.initialOrder;
+  }
+
+  String? get _nextStatus => switch (_order.status) {
+    'confirmed' || 'preparing' => 'ready',
+    'ready' => 'on_the_way',
+    'on_the_way' => 'delivered',
+    _ => null,
+  };
+
+  String get _buttonLabel => switch (_order.status) {
+    'confirmed' || 'preparing' => 'Marcar listo para despacho',
+    'ready' => 'Iniciar entrega',
+    'on_the_way' => 'Confirmar entrega',
+    _ => 'Pedido entregado',
   };
 
   List<TimelineStep> get _steps {
-    if (_state == _DeliveryState.pickedUp) {
-      return const [
-        TimelineStep('Pedido aceptado', TimelineStatus.completed),
-        TimelineStep('Llegada al local', TimelineStatus.completed),
-        TimelineStep('Pedido retirado', TimelineStatus.active),
-        TimelineStep('En camino', TimelineStatus.pending),
-        TimelineStep('Entregado', TimelineStatus.pending),
-      ];
-    }
-    if (_state == _DeliveryState.onWay) {
-      return const [
-        TimelineStep('Pedido aceptado', TimelineStatus.completed),
-        TimelineStep('Llegada al local', TimelineStatus.completed),
-        TimelineStep('Pedido retirado', TimelineStatus.completed),
-        TimelineStep('En camino', TimelineStatus.active),
-        TimelineStep('Entregado', TimelineStatus.pending),
-      ];
-    }
-    return const [
-      TimelineStep('Pedido aceptado', TimelineStatus.completed),
-      TimelineStep('Llegada al local', TimelineStatus.completed),
-      TimelineStep('Pedido retirado', TimelineStatus.completed),
-      TimelineStep('En camino', TimelineStatus.completed),
-      TimelineStep('Entregado', TimelineStatus.completed),
-    ];
+    const statuses = ['confirmed', 'ready', 'on_the_way', 'delivered'];
+    final normalizedStatus = _order.status == 'preparing'
+        ? 'confirmed'
+        : _order.status;
+    final currentIndex = statuses.indexOf(normalizedStatus);
+    final safeIndex = currentIndex < 0 ? 0 : currentIndex;
+    return List.generate(statuses.length, (index) {
+      final timelineStatus = _order.isDelivered || index < safeIndex
+          ? TimelineStatus.completed
+          : index == safeIndex
+          ? TimelineStatus.active
+          : TimelineStatus.pending;
+      return TimelineStep(orderStatusLabel(statuses[index]), timelineStatus);
+    });
   }
 
-  void _advanceState() {
-    if (_state == _DeliveryState.pickedUp) {
-      setState(() => _state = _DeliveryState.onWay);
-      return;
-    }
-    if (_state == _DeliveryState.onWay) {
-      setState(() => _state = _DeliveryState.delivered);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pedido entregado correctamente')),
+  Future<void> _updateStatus() async {
+    final nextStatus = _nextStatus;
+    if (nextStatus == null) return;
+    setState(() {
+      _isUpdating = true;
+      _errorMessage = null;
+    });
+    try {
+      final updated = await widget.session.apiService.updateOrderStatus(
+        token: widget.session.token,
+        orderId: _order.id,
+        status: nextStatus,
       );
+      if (!mounted) return;
+      setState(() => _order = updated);
+      final message = nextStatus == 'delivered'
+          ? 'Pedido entregado correctamente'
+          : 'Estado actualizado correctamente';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _errorMessage = error.message);
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _errorMessage = 'No fue posible conectar con FoodPlease.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final isDelivered = _state == _DeliveryState.delivered;
+    final isDelivered = _order.isDelivered;
     return Scaffold(
-      appBar: AppBar(title: const Text('Pedido #FP1024')),
+      appBar: AppBar(title: Text('Pedido #${_order.displayId}')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 30),
         child: Column(
@@ -106,7 +138,7 @@ class _CourierOrderScreenState extends State<CourierOrderScreen> {
                           ),
                         ),
                         Text(
-                          _statusText,
+                          orderStatusLabel(_order.status),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.titleLarge
@@ -118,6 +150,24 @@ class _CourierOrderScreenState extends State<CourierOrderScreen> {
                 ],
               ),
             ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                key: const Key('courier-update-error'),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.error_outline_rounded, color: colorScheme.error),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(_errorMessage!)),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             Text(
               'Información de la ruta',
@@ -133,8 +183,10 @@ class _CourierOrderScreenState extends State<CourierOrderScreen> {
                     _AddressRow(
                       icon: Icons.storefront_rounded,
                       label: 'RETIRO',
-                      title: activeOrder.restaurantName,
-                      address: activeOrder.restaurantAddress,
+                      title: _order.restaurantName,
+                      address: _order.restaurantAddress.isEmpty
+                          ? 'Dirección no informada'
+                          : _order.restaurantAddress,
                     ),
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 17),
@@ -143,8 +195,10 @@ class _CourierOrderScreenState extends State<CourierOrderScreen> {
                     _AddressRow(
                       icon: Icons.person_pin_circle_rounded,
                       label: 'CLIENTE',
-                      title: 'Cliente Demo',
-                      address: activeOrder.customerAddress,
+                      title: _order.customerName,
+                      address: _order.deliveryAddress.isEmpty
+                          ? 'Dirección no informada'
+                          : _order.deliveryAddress,
                     ),
                   ],
                 ),
@@ -188,7 +242,7 @@ class _CourierOrderScreenState extends State<CourierOrderScreen> {
                       ),
                       SizedBox(width: 8),
                       Text(
-                        'Entrega completada',
+                        'Pedido entregado',
                         style: TextStyle(
                           color: Color(0xFF247552),
                           fontWeight: FontWeight.w900,
@@ -199,12 +253,17 @@ class _CourierOrderScreenState extends State<CourierOrderScreen> {
                 )
               : FilledButton(
                   key: const Key('courier-action-button'),
-                  onPressed: _advanceState,
-                  child: Text(
-                    _state == _DeliveryState.pickedUp
-                        ? 'Iniciar entrega'
-                        : 'Confirmar entrega',
-                  ),
+                  onPressed: _isUpdating ? null : _updateStatus,
+                  child: _isUpdating
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(_buttonLabel),
                 ),
         ),
       ),

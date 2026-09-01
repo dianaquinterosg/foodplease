@@ -1,35 +1,78 @@
 # FoodPlease
 
-FoodPlease es un MVP móvil de una plataforma de delivery de alimentos. La aplicación demuestra, mediante mockups de alta fidelidad e interacciones locales, los recorridos principales de un cliente y un repartidor.
+FoodPlease es un MVP móvil de delivery desarrollado con Flutter. La aplicación consume una API REST Flask para autenticar clientes y repartidores, consultar restaurantes y productos, crear pedidos, mostrar su seguimiento y actualizar estados de entrega.
 
-### Funcionalidades implementadas
+## Arquitectura
 
-- Selección de flujo cliente o repartidor.
-- Exploración de restaurantes y menú de Urban Burger.
-- Creación y resumen de un pedido simulado.
-- Historial de pedidos activos y anteriores.
-- Seguimiento visual del pedido con mapa conceptual y timeline.
-- Consulta de pedidos disponibles para el repartidor.
-- Actualización simulada del estado de una entrega.
+```text
+Flutter
+   ↓ HTTP/JSON + JWT
+Flask REST API
+   ↓
+SQLite
+```
 
-### Alcance del MVP
+Backend: [foodplease-backend](https://github.com/dianaquinterosg/foodplease-backend)
 
-- Utiliza exclusivamente datos mock almacenados en memoria.
-- No posee backend ni realiza llamadas HTTP.
-- No procesa pagos reales.
-- No utiliza geolocalización ni mapas reales.
-- El mapa de seguimiento es una simulación visual construida con widgets Flutter.
-- La integración entre la aplicación móvil y una plataforma web corresponde a una evolución futura del sistema.
+## Funcionalidades implementadas
 
-### Ejecución
+- Inicio de sesión con roles de cliente y repartidor.
+- Sesión JWT mantenida en memoria y cierre de sesión.
+- Consulta de restaurantes y productos desde Flask.
+- Carrito local y creación de pedidos en la API.
+- Historial real de pedidos del cliente.
+- Seguimiento visual según el estado retornado por el backend.
+- Consulta de pedidos asignados o disponibles para el repartidor.
+- Actualización persistente de estados de entrega mediante la API.
+- Estados de carga, error, reintento y listas vacías.
+
+## Ejecución
+
+1. Inicia el backend Flask siguiendo las instrucciones de su repositorio y comprueba que `http://127.0.0.1:5000/api/health` responda correctamente.
+2. Desde este proyecto Flutter, instala las dependencias:
 
 ```bash
 flutter pub get
-flutter run -d chrome
 ```
 
-### Tecnología
+3. Ejecuta la aplicación web indicando la URL del backend:
 
-- Flutter
-- Dart
-- Material 3
+```bash
+flutter run -d chrome \
+  --dart-define=API_BASE_URL=http://127.0.0.1:5000
+```
+
+Para Android Emulator se puede utilizar la misma variable con una URL accesible desde el emulador, por ejemplo `http://10.0.2.2:5000`.
+
+## Credenciales de demostración
+
+Cliente:
+
+```text
+cliente@foodplease.cl
+Cliente123!
+```
+
+Repartidor:
+
+```text
+repartidor@foodplease.cl
+Repartidor123!
+```
+
+## Tecnología
+
+- Flutter y Dart.
+- Material 3.
+- Paquete `http`.
+- API REST Flask con JWT.
+- SQLite en el backend.
+
+## Limitaciones del MVP
+
+- El mapa de seguimiento es una simulación visual.
+- No procesa pagos reales.
+- No implementa notificaciones push.
+- No utiliza GPS ni geolocalización real.
+- La sesión no persiste después de cerrar la aplicación.
+- No utiliza servicios productivos externos.

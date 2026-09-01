@@ -1,13 +1,32 @@
 import 'package:flutter/material.dart';
 
-import 'screens/role_selection_screen.dart';
+import 'screens/login_screen.dart';
+import 'services/api_service.dart';
+import 'services/session_controller.dart';
 
 void main() {
   runApp(const FoodPleaseApp());
 }
 
-class FoodPleaseApp extends StatelessWidget {
-  const FoodPleaseApp({super.key});
+class FoodPleaseApp extends StatefulWidget {
+  const FoodPleaseApp({super.key, this.apiService});
+
+  final ApiService? apiService;
+
+  @override
+  State<FoodPleaseApp> createState() => _FoodPleaseAppState();
+}
+
+class _FoodPleaseAppState extends State<FoodPleaseApp> {
+  late final SessionController _session;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = SessionController(
+      apiService: widget.apiService ?? HttpApiService(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -77,7 +96,7 @@ class FoodPleaseApp extends StatelessWidget {
           ),
         );
       },
-      home: const RoleSelectionScreen(),
+      home: LoginScreen(session: _session),
     );
   }
 }

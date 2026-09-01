@@ -1,20 +1,87 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
 import '../models/order.dart';
+import '../services/api_service.dart';
+import '../services/session_controller.dart';
+import '../utils/formatters.dart';
+import '../widgets/async_state_views.dart';
 import 'order_tracking_screen.dart';
 
-class OrdersScreen extends StatelessWidget {
-  const OrdersScreen({super.key, this.embedded = false});
+class OrdersScreen extends StatefulWidget {
+  const OrdersScreen({super.key, required this.session, this.embedded = false});
 
+  final SessionController session;
   final bool embedded;
 
   @override
+  State<OrdersScreen> createState() => OrdersScreenState();
+}
+
+class OrdersScreenState extends State<OrdersScreen> {
+  bool _isLoading = true;
+  String? _errorMessage;
+  List<FoodOrder> _orders = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    loadOrders();
+  }
+
+  Future<void> loadOrders() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final orders = await widget.session.apiService.getMyOrders(
+        token: widget.session.token,
+      );
+      if (mounted) setState(() => _orders = orders);
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _errorMessage = error.message);
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _errorMessage = 'No fue posible conectar con FoodPlease.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final content = SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 30),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final content = _buildContent();
+    if (widget.embedded) return content;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Mis pedidos')),
+      body: content,
+    );
+  }
+
+  Widget _buildContent() {
+    if (_isLoading) {
+      return const LoadingView(message: 'Cargando tus pedidos...');
+    }
+    if (_errorMessage != null) {
+      return ApiErrorView(message: _errorMessage!, onRetry: loadOrders);
+    }
+    if (_orders.isEmpty) {
+      return const EmptyStateView(
+        icon: Icons.receipt_long_outlined,
+        title: 'Aún no tienes pedidos',
+        message: 'Tus pedidos aparecerán aquí después de confirmarlos.',
+      );
+    }
+
+    final active = _orders.where((order) => !order.isDelivered).toList();
+    final previous = _orders.where((order) => order.isDelivered).toList();
+    return RefreshIndicator(
+      onRefresh: loadOrders,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 30),
         children: [
           Text(
             'Mis pedidos',
@@ -24,27 +91,33 @@ class OrdersScreen extends StatelessWidget {
           const SizedBox(height: 28),
           const _SectionLabel('ACTIVOS'),
           const SizedBox(height: 11),
-          _OrderCard(
-            order: activeOrder,
-            active: true,
-            onTracking: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const OrderTrackingScreen(),
+          if (active.isEmpty)
+            const _InlineEmpty(message: 'No tienes pedidos activos.')
+          else
+            for (final order in active) ...[
+              _OrderCard(
+                order: order,
+                active: true,
+                onTracking: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => OrderTrackingScreen(order: order),
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: 28),
+              const SizedBox(height: 12),
+            ],
+          const SizedBox(height: 20),
           const _SectionLabel('ANTERIORES'),
           const SizedBox(height: 11),
-          const _OrderCard(order: previousOrder),
+          if (previous.isEmpty)
+            const _InlineEmpty(message: 'No tienes pedidos anteriores.')
+          else
+            for (final order in previous) ...[
+              _OrderCard(order: order),
+              const SizedBox(height: 12),
+            ],
         ],
       ),
-    );
-
-    if (embedded) return content;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Mis pedidos')),
-      body: content,
     );
   }
 }
@@ -63,6 +136,27 @@ class _SectionLabel extends StatelessWidget {
         fontSize: 12,
         fontWeight: FontWeight.w900,
         letterSpacing: 1.2,
+      ),
+    );
+  }
+}
+
+class _InlineEmpty extends StatelessWidget {
+  const _InlineEmpty({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Text(
+        message,
+        style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
     );
   }
@@ -114,7 +208,7 @@ class _OrderCard extends StatelessWidget {
                             ?.copyWith(fontWeight: FontWeight.w900),
                       ),
                       Text(
-                        'Pedido #${order.id}',
+                        'Pedido #${order.displayId}',
                         style: TextStyle(color: colorScheme.onSurfaceVariant),
                       ),
                     ],
@@ -129,21 +223,25 @@ class _OrderCard extends StatelessWidget {
             const SizedBox(height: 16),
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    order.status,
-                    style: TextStyle(
-                      color: statusColor,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      orderStatusLabel(order.status),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),

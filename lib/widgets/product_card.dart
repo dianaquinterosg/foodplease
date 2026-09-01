@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
 import '../models/product.dart';
+import '../utils/formatters.dart';
 
 class ProductCard extends StatelessWidget {
   const ProductCard({
